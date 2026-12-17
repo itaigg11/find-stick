@@ -27,7 +27,7 @@ dt{color:var(--dim)}dd{margin:0;text-align:left;overflow-wrap:anywhere}
 button{font:inherit;font-weight:650;border:0;border-radius:14px;min-height:56px;width:100%;padding:12px 18px;color:var(--text);background:#262c37;cursor:pointer}
 button:focus-visible{outline:3px solid var(--text);outline-offset:3px}
 #beep{background:var(--on);color:#062026;font-size:26px;min-height:148px;border-radius:26px}
-#beep.busy{background:var(--warn);color:#2a1d00}
+#beep.busy{box-shadow:inset 0 6px 18px #0006;transform:translateY(3px);background:var(--warn);color:#2a1d00}
 .danger{background:transparent;color:var(--bad);box-shadow:inset 0 0 0 1.5px var(--bad)}
 .danger.full{background:var(--bad);color:#2a0606}
 .box{background:var(--panel);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px}
@@ -68,10 +68,10 @@ dialog div{display:flex;flex-direction:column;gap:12px;margin-top:16px}
     <p class="dim">אין בסטיק GPS. המקום הוא הרשת שהוא מחובר אליה, והצפצוף מוביל אליו משם.</p>
     <div class="box" id="waiting" hidden>
       <p><b>המחיקה ממתינה</b></p>
-      <p class="dim">הסטיק יימחק ברגע שיתחבר לרשת שהוא מכיר. פתחו את הדף הזה מדי פעם עד שיופיע שהוא נמחק.</p>
+      <p class="dim">הסטיק יימחק ברגע שיידלק ויתחבר לרשת שהוא מכיר. פתחו את הדף הזה מדי פעם עד שיופיע שהוא נמחק.</p>
       <button id="keep">מצאתי אותו, לבטל את המחיקה</button>
     </div>
-    <button class="danger" id="stolen">המכשיר נגנב</button>
+    <button class="danger" id="stolen">המכשיר אבד או נגנב</button>
   </section>
 
   <section id="gone" class="box" hidden>
@@ -83,9 +83,9 @@ dialog div{display:flex;flex-direction:column;gap:12px;margin-top:16px}
 </main>
 
 <dialog id="ask">
-  <p><b>למחוק את כל מה שעל הסטיק?</b></p>
+  <p><b>בטוחים שאתם רוצים למחוק את הנתונים?</b></p>
   <p>השיחות, הבוטים, התזכורות, הפרופיל, סיסמאות הרשת והמפתחות יימחקו. אי אפשר לשחזר.</p>
-  <div><button class="danger full" id="wipe">כן, למחוק הכול</button><button id="no">ביטול</button></div>
+  <div><button class="danger full" id="wipe">אישור, למחוק הכול</button><button id="no">ביטול</button></div>
 </dialog>
 
 <script>
@@ -166,7 +166,13 @@ async function got(link, topic, data) {
     if (last && m.t < last.t) return;
     last = m;
     store.set("last", JSON.stringify(m));
-    if (pending && m.ack === pending.id) { pending = null; say("הוא מצפצף עכשיו, חצי דקה. כל כפתור עליו עוצר."); ringing = Date.now() + 30000; }
+    if (pending && m.man && pending.t <= m.man && m.ack !== pending.id) { setPending(null); say("הסטיק הודלק ביד, והבקשה בוטלה."); }
+    if (pending && m.ack === pending.id) {
+      setPending(null);
+      const left = m.at + 20 - now();
+      if (left > 0) { ringing = Date.now() + Math.min(left, 20) * 1000; say("הוא מצפצף עכשיו, 20 שניות. כל כפתור עליו עוצר."); }
+      else say("הוא צפצף ב-" + clock(m.at) + ". אפשר לצפצף שוב.");
+    }
   }
   draw();
 }
@@ -179,6 +185,7 @@ async function command(c, retain, t = now()) {
 async function onUp(link) {
   draw();
   // Public brokers may drop waiting messages, so an unfinished wipe is sent again on every visit.
+  if (pending) sendBeep();
   const topic = base + "c", w = store.get("wipe"), k = store.get("keep");
   if (w) link.publish(topic, await seal({ c: "wipe", t: +w, n: "w" }, topic), true);
   else if (k) link.publish(topic, await seal({ c: "keep", t: +k, n: "k" }, topic), true);
@@ -186,8 +193,8 @@ async function onUp(link) {
 }
 function done() {
   wiped = true;
-  for (const l of links) { l.publish(base + "c", new Uint8Array(0), true); l.publish(base + "s", new Uint8Array(0), true); l.publish(base + "o", new Uint8Array(0), true); }
-  for (const k of ["wipe", "keep", "last", "key"]) store.set(k, null);
+  for (const l of links) { l.publish(base + "c", new Uint8Array(0), true); l.publish(base + "b", new Uint8Array(0), true); l.publish(base + "s", new Uint8Array(0), true); l.publish(base + "o", new Uint8Array(0), true); }
+  for (const k of ["wipe", "keep", "last", "beep", "key"]) store.set(k, null);
   history.replaceState(null, "", location.pathname);
   $("app").style.display = "none"; $("gone").hidden = false;
   if ($("ask").open) $("ask").close();
@@ -195,8 +202,15 @@ function done() {
 
 // ---- screen
 let ringing = 0;
+const setPending = p => {
+  if (pending) for (const l of links) l.publish(base + "b", new Uint8Array(0), true);  // take the waiting request back
+  pending = p; store.set("beep", p && JSON.stringify(p));
+};
+const clock = t => new Date(t * 1000).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
+const canWake = () => !!last && !!last.off && !!last.next;  // off, but it looks for a request by itself
+const sealBeep = () => seal({ c: "beep", t: pending.t, n: pending.id }, base + "b");
 const say = t => { $("msg").textContent = t; };
-const reachable = () => !!last && now() - last.t < 150 && links.some(l => l.up && l.online);
+const reachable = () => !!last && !last.off && now() - last.t < 150 && links.some(l => l.up && l.online);
 function ago(t) {
   const s = Math.max(0, now() - t);
   if (s < 90) return "עכשיו";
@@ -206,31 +220,33 @@ function ago(t) {
 }
 function draw() {
   if (wiped) return;
-  const on = reachable(), up = links.some(l => l.up), rang = Date.now() < ringing;
+  if (pending) say(!links.some(l => l.up) ? "אין אינטרנט בטלפון. הבקשה תישלח כשיחזור." : reachable() ? "שולח לסטיק..." : (canWake() && last.next + 60 > now() ? "הצפצוף מחכה לסטיק, בערך עד " + clock(last.next) + "." : "הצפצוף מחכה עד שהסטיק יתחבר.") + " אפשר לסגור את הדף.");
+  const asleep = !!last && last.off, on = reachable(), up = links.some(l => l.up), rang = Date.now() < ringing;
   $("state").className = "state " + (on ? "on" : up ? "off" : "");
-  $("title").textContent = on ? "הסטיק מחובר" : up ? "הסטיק לא מחובר לרשת" : "מתחבר...";
-  $("sub").textContent = on ? (last.scr ? "המסך שלו דולק" : "המסך שלו כבוי, ואפשר לצפצף") : up ? (last ? "הפרטים למטה הם מהפעם האחרונה שנראה." : "הדליקו את הסטיק ליד רשת שהוא מכיר.") : "צריך אינטרנט בטלפון.";
+  $("title").textContent = on ? "הסטיק מחובר" : up ? asleep ? "הסטיק כבוי" : "הסטיק לא מחובר לרשת" : "מתחבר...";
+  $("sub").textContent = on ? (last.scr ? "המסך שלו דולק" : "המסך שלו כבוי, ואפשר לצפצף") : up ? asleep ? (!last.next ? "כובה מהתפריט. אי אפשר לצפצף עד שמדליקים אותו." : last.next + 60 > now() ? "אפשר לצפצף. הבדיקה הבאה שלו בערך ב-" + clock(last.next) + "." : "הוא לא התחבר בבדיקה של " + clock(last.next) + ". אולי אין לידו רשת מוכרת, או שנגמרה הסוללה.") : (last ? "הפרטים למטה הם מהפעם האחרונה שנראה." : "הדליקו את הסטיק ליד רשת שהוא מכיר.") : "צריך אינטרנט בטלפון.";
   if (last) {
     $("net").textContent = last.w || "לא ידוע";
     $("sig").textContent = !last.r ? "לא ידוע" : last.r > -60 ? "חזקה, קרוב לנתב" : last.r > -75 ? "בינונית" : "חלשה, רחוק מהנתב";
     $("bat").textContent = last.b < 0 ? "לא ידוע" : last.b + "%" + (last.ch ? ", בטעינה" : "");
     $("seen").textContent = ago(last.t);
   }
-  $("beep").textContent = rang ? "עצור צפצוף" : pending ? "מחפש אותו..." : "צפצף";
+  $("beep").textContent = rang || pending ? "עצור" : "צפצף";
   $("beep").className = rang || pending ? "busy" : "";
+  $("beep").setAttribute("aria-pressed", !!(rang || pending));
   const w = !!store.get("wipe");
   $("waiting").hidden = !w; $("stolen").hidden = w;
 }
-async function tryBeep() {
+async function sendBeep() {
   if (!pending) return;
-  const p = pending, id = await command("beep", false);
-  if (pending === p) { p.id = id; p.tries++; }
-  if (p.tries === 4) say("הוא עדיין לא עונה. אם הדף נשאר פתוח, הוא יצפצף ברגע שיתחבר לרשת.");
+  const data = await sealBeep();
+  if (pending) for (const l of links) l.publish(base + "b", data, true);  // waits on the server, whatever happens to this phone
 }
 $("beep").onclick = () => {
   if (Date.now() < ringing) { ringing = 0; command("stop", false); say(""); }
-  else if (pending) { pending = null; say(""); }
-  else { pending = { id: "", tries: 0 }; say(""); tryBeep(); }
+  else if (pending) { setPending(null); say(""); }
+  else if (last && last.off && !last.next) say("הסטיק כובה מהתפריט, ולכן הוא לא יכול לצפצף.");
+  else { setPending({ id: [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, "0")).join(""), t: now() }); sendBeep(); }
   draw();
 };
 $("stolen").onclick = () => $("ask").showModal();
@@ -241,17 +257,18 @@ $("forget").onclick = () => location.reload();
 
 (async () => {
   const from = new URLSearchParams(location.hash.slice(1)).get("k"), old = store.get("key");
-  if (from && from !== old) for (const k of ["wipe", "keep", "last"]) store.set(k, null);
+  if (from && from !== old) for (const k of ["wipe", "keep", "last", "beep"]) store.set(k, null);
   const key = from || old;
   if (!key || !await setKey(key)) { $("pair").hidden = false; return; }
   store.set("key", key);
   if (!from) history.replaceState(null, "", "#k=" + key);  // so a home-screen icon keeps the connection
   try { last = JSON.parse(store.get("last")); } catch {}
+  try { pending = JSON.parse(store.get("beep")); } catch {}
   $("app").hidden = false;
   for (const u of BROKERS) links.push(new Mqtt(u));
   draw();
   setInterval(() => { draw(); }, 1000);
-  setInterval(tryBeep, 5000);
+  setInterval(() => { if (pending) sendBeep(); }, 10000);  // again, in case one was lost; it sounds once
   setInterval(() => { for (const l of links) if (l.up) l.send(new Uint8Array([0xC0, 0])); }, 30000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) for (const l of links) if (l.ws.readyState > 1) l.open(); });
 })();
