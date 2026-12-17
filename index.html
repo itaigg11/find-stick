@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0d1015">
+<meta name="apple-mobile-web-app-title" content="איפה הסטיק">
+<title>איפה הסטיק</title>
+<style>
+:root{--bg:#0d1015;--panel:#181c24;--text:#f1f3f7;--dim:#a3acba;--on:#22d3ee;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;min-height:100dvh;background:var(--bg);color:var(--text);font:17px/1.5 system-ui,sans-serif;display:flex;justify-content:center;padding:calc(20px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom))}
+main{width:100%;max-width:430px;display:flex;flex-direction:column;gap:18px}
+h1{font-size:24px;margin:0}
+p{margin:0}
+.dim{color:var(--dim);font-size:15px}
+.state{display:flex;align-items:center;gap:10px;font-size:19px;font-weight:600}
+.dot{width:13px;height:13px;border-radius:50%;background:var(--dim);flex:none}
+.on .dot{background:var(--ok)}.off .dot{background:var(--bad)}
+dl{margin:0;background:var(--panel);border-radius:14px;padding:4px 16px}
+dl div{display:flex;justify-content:space-between;gap:16px;padding:11px 0}
+dl div+div{border-top:1px solid #262c37}
+dt{color:var(--dim)}dd{margin:0;text-align:left;overflow-wrap:anywhere}
+button{font:inherit;font-weight:650;border:0;border-radius:14px;min-height:56px;width:100%;padding:12px 18px;color:var(--text);background:#262c37;cursor:pointer}
+button:focus-visible{outline:3px solid var(--text);outline-offset:3px}
+#beep{background:var(--on);color:#062026;font-size:26px;min-height:148px;border-radius:26px}
+#beep.busy{background:var(--warn);color:#2a1d00}
+.danger{background:transparent;color:var(--bad);box-shadow:inset 0 0 0 1.5px var(--bad)}
+.danger.full{background:var(--bad);color:#2a0606}
+.box{background:var(--panel);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px}
+#msg{min-height:26px;text-align:center}
+ol{margin:0;padding-inline-start:22px}li{margin:6px 0}
+dialog{border:0;border-radius:18px;background:var(--panel);color:var(--text);max-width:400px;width:calc(100% - 36px);padding:22px}
+dialog::backdrop{background:#000b}
+dialog div{display:flex;flex-direction:column;gap:12px;margin-top:16px}
+</style>
+</head>
+<body>
+<main>
+  <h1>איפה הסטיק</h1>
+
+  <section id="pair" class="box" hidden>
+    <p><b>הטלפון עוד לא מחובר לסטיק</b></p>
+    <ol>
+      <li>בסטיק, במסך הראשי: החזיקו את הכפתור שבצד עד שנפתח התפריט.</li>
+      <li>לחצו על כפתור הצד עד השורה <b>חיבור לטלפון</b>, ואז על הכפתור הקדמי.</li>
+      <li>פתחו את המצלמה של הטלפון, כוונו אל הריבוע שעל המסך ולחצו על הקישור שמופיע.</li>
+    </ol>
+    <p class="dim">אפשר לסרוק עם כמה טלפונים. כל מי שסורק יכול לצפצף ולמחוק.</p>
+  </section>
+
+  <section id="app" hidden style="display:flex;flex-direction:column;gap:18px">
+    <div>
+      <div class="state" id="state" role="status"><span class="dot"></span><span id="title">מתחבר...</span></div>
+      <p class="dim" id="sub"></p>
+    </div>
+    <button id="beep">צפצף</button>
+    <p id="msg" role="status"></p>
+    <dl>
+      <div><dt>נמצא ליד הרשת</dt><dd id="net">עוד לא ידוע</dd></div>
+      <div><dt>קליטה</dt><dd id="sig">עוד לא ידוע</dd></div>
+      <div><dt>סוללה</dt><dd id="bat">עוד לא ידוע</dd></div>
+      <div><dt>נראה לאחרונה</dt><dd id="seen">עוד לא ידוע</dd></div>
+    </dl>
+    <p class="dim">אין בסטיק GPS. המקום הוא הרשת שהוא מחובר אליה, והצפצוף מוביל אליו משם.</p>
+    <div class="box" id="waiting" hidden>
+      <p><b>המחיקה ממתינה</b></p>
+      <p class="dim">הסטיק יימחק ברגע שיתחבר לרשת שהוא מכיר. פתחו את הדף הזה מדי פעם עד שיופיע שהוא נמחק.</p>
+      <button id="keep">מצאתי אותו, לבטל את המחיקה</button>
+    </div>
+    <button class="danger" id="stolen">המכשיר נגנב</button>
+  </section>
+
+  <section id="gone" class="box" hidden>
+    <p><b>הסטיק נמחק</b></p>
+    <p>השיחות, הבוטים, הפרופיל, הרשתות והמפתחות נמחקו ממנו.</p>
+    <p class="dim">כדאי גם לבטל את מפתח ה-API באתר Google AI Studio וליצור חדש. אם הסטיק יחזור, מגדירים אותו מההתחלה וסורקים שוב.</p>
+    <button id="forget">סיום</button>
+  </section>
+</main>
+
+<dialog id="ask">
+  <p><b>למחוק את כל מה שעל הסטיק?</b></p>
+  <p>השיחות, הבוטים, התזכורות, הפרופיל, סיסמאות הרשת והמפתחות יימחקו. אי אפשר לשחזר.</p>
+  <div><button class="danger full" id="wipe">כן, למחוק הכול</button><button id="no">ביטול</button></div>
+</dialog>
+
+<script>
+"use strict";
+const BROKERS = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
+const $ = id => document.getElementById(id), enc = new TextEncoder(), dec = new TextDecoder();
+const now = () => Math.floor(Date.now() / 1000);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
+};
+const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+
+let aes, base, last = null, pending = null, wiped = false;
+const links = [];
+
+// ---- the same key on both sides: names the topic and locks every message
+async function setKey(text) {
+  let raw;
+  try { raw = Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)); } catch { return false; }
+  if (raw.length !== 16) return false;
+  const k = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const mac = async s => new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(s)));
+  base = "sticks3/" + [...(await mac("topic")).slice(0, 16)].map(b => b.toString(16).padStart(2, "0")).join("") + "/";
+  aes = await crypto.subtle.importKey("raw", (await mac("aes")).slice(0, 16), "AES-GCM", false, ["encrypt", "decrypt"]);
+  return true;
+}
+async function seal(obj, topic) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  return cat(iv, new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: enc.encode(topic) }, aes, enc.encode(JSON.stringify(obj)))));
+}
+async function unseal(data, topic) {
+  try { return JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: data.slice(0, 12), additionalData: enc.encode(topic) }, aes, data.slice(12)))); } catch { return null; }
+}
+
+// ---- just enough MQTT 3.1.1 over a WebSocket
+const str = s => { const b = enc.encode(s); return cat([b.length >> 8, b.length & 255], b); };
+const packet = (head, body) => { const h = [head]; let n = body.length; do { const b = n & 127; n >>= 7; h.push(n ? b | 128 : b); } while (n); return cat(h, body); };
+class Mqtt {
+  constructor(url) { this.url = url; this.up = false; this.wait = 1000; this.online = null; this.open(); }
+  open() {
+    clearTimeout(this.timer);
+    this.buf = new Uint8Array(0);
+    const ws = this.ws = new WebSocket(this.url, "mqtt");
+    ws.binaryType = "arraybuffer";
+    ws.onopen = () => ws.send(packet(0x10, cat(str("MQTT"), [4, 2, 0, 60], str("web-" + [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, "0")).join("")))));
+    ws.onmessage = e => { if (ws === this.ws) this.feed(new Uint8Array(e.data)); };
+    ws.onclose = () => { if (ws !== this.ws) return; this.up = false; this.timer = setTimeout(() => this.open(), this.wait); this.wait = Math.min(this.wait * 2, 15000); draw(); };
+  }
+  feed(d) {
+    this.buf = cat(this.buf, d);
+    for (;;) {
+      let len = 0, i = 1, b;
+      do { if (i >= this.buf.length) return; b = this.buf[i]; len |= (b & 127) << 7 * (i - 1); i++; } while (b & 128 && i < 5);
+      if (this.buf.length < i + len) return;
+      const type = this.buf[0] >> 4, qos = this.buf[0] >> 1 & 3, body = this.buf.slice(i, i + len);
+      this.buf = this.buf.slice(i + len);
+      if (type === 2 && body[1] === 0) {
+        this.up = true; this.wait = 1000;
+        this.send(packet(0x82, cat([0, 1], str(base + "s"), [0], str(base + "o"), [0])));
+        onUp(this);
+      } else if (type === 3) {
+        const n = body[0] << 8 | body[1];
+        got(this, dec.decode(body.slice(2, 2 + n)), body.slice(2 + n + (qos ? 2 : 0)));
+      }
+    }
+  }
+  send(p) { if (this.ws.readyState === 1) this.ws.send(p); }
+  publish(topic, data, retain) { if (this.up) this.send(packet(0x30 | (retain ? 1 : 0), cat(str(topic), data))); }
+}
+
+async function got(link, topic, data) {
+  const m = data.length ? await unseal(data, topic) : null;
+  if (m === null) return;
+  if (topic === base + "o") link.online = m === 1;
+  if (topic === base + "s") {
+    if (m.wiped) { if (store.get("wipe") || !last) done(); return; }
+    if (last && m.t < last.t) return;
+    last = m;
+    store.set("last", JSON.stringify(m));
+    if (pending && m.ack === pending.id) { pending = null; say("הוא מצפצף עכשיו, חצי דקה. כל כפתור עליו עוצר."); ringing = Date.now() + 30000; }
+  }
+  draw();
+}
+async function command(c, retain, t = now()) {
+  const id = [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, "0")).join(""), topic = base + "c";
+  const data = await seal({ c, t, n: id }, topic);
+  for (const l of links) l.publish(topic, data, retain);
+  return id;
+}
+async function onUp(link) {
+  draw();
+  // Public brokers may drop waiting messages, so an unfinished wipe is sent again on every visit.
+  const topic = base + "c", w = store.get("wipe"), k = store.get("keep");
+  if (w) link.publish(topic, await seal({ c: "wipe", t: +w, n: "w" }, topic), true);
+  else if (k) link.publish(topic, await seal({ c: "keep", t: +k, n: "k" }, topic), true);
+  link.publish(topic, await seal({ c: "hello", t: now(), n: "h" }, topic), false);
+}
+function done() {
+  wiped = true;
+  for (const l of links) { l.publish(base + "c", new Uint8Array(0), true); l.publish(base + "s", new Uint8Array(0), true); l.publish(base + "o", new Uint8Array(0), true); }
+  for (const k of ["wipe", "keep", "last", "key"]) store.set(k, null);
+  history.replaceState(null, "", location.pathname);
+  $("app").style.display = "none"; $("gone").hidden = false;
+  if ($("ask").open) $("ask").close();
+}
+
+// ---- screen
+let ringing = 0;
+const say = t => { $("msg").textContent = t; };
+const reachable = () => !!last && now() - last.t < 150 && links.some(l => l.up && l.online);
+function ago(t) {
+  const s = Math.max(0, now() - t);
+  if (s < 90) return "עכשיו";
+  if (s < 5400) return "לפני " + Math.round(s / 60) + " דקות";
+  if (s < 86400) return "היום או אתמול, " + new Date(t * 1000).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
+  return new Date(t * 1000).toLocaleString("he-IL", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+}
+function draw() {
+  if (wiped) return;
+  const on = reachable(), up = links.some(l => l.up), rang = Date.now() < ringing;
+  $("state").className = "state " + (on ? "on" : up ? "off" : "");
+  $("title").textContent = on ? "הסטיק מחובר" : up ? "הסטיק לא מחובר לרשת" : "מתחבר...";
+  $("sub").textContent = on ? (last.scr ? "המסך שלו דולק" : "המסך שלו כבוי, ואפשר לצפצף") : up ? (last ? "הפרטים למטה הם מהפעם האחרונה שנראה." : "הדליקו את הסטיק ליד רשת שהוא מכיר.") : "צריך אינטרנט בטלפון.";
+  if (last) {
+    $("net").textContent = last.w || "לא ידוע";
+    $("sig").textContent = !last.r ? "לא ידוע" : last.r > -60 ? "חזקה, קרוב לנתב" : last.r > -75 ? "בינונית" : "חלשה, רחוק מהנתב";
+    $("bat").textContent = last.b < 0 ? "לא ידוע" : last.b + "%" + (last.ch ? ", בטעינה" : "");
+    $("seen").textContent = ago(last.t);
+  }
+  $("beep").textContent = rang ? "עצור צפצוף" : pending ? "מחפש אותו..." : "צפצף";
+  $("beep").className = rang || pending ? "busy" : "";
+  const w = !!store.get("wipe");
+  $("waiting").hidden = !w; $("stolen").hidden = w;
+}
+async function tryBeep() {
+  if (!pending) return;
+  const p = pending, id = await command("beep", false);
+  if (pending === p) { p.id = id; p.tries++; }
+  if (p.tries === 4) say("הוא עדיין לא עונה. אם הדף נשאר פתוח, הוא יצפצף ברגע שיתחבר לרשת.");
+}
+$("beep").onclick = () => {
+  if (Date.now() < ringing) { ringing = 0; command("stop", false); say(""); }
+  else if (pending) { pending = null; say(""); }
+  else { pending = { id: "", tries: 0 }; say(""); tryBeep(); }
+  draw();
+};
+$("stolen").onclick = () => $("ask").showModal();
+$("no").onclick = () => $("ask").close();
+$("wipe").onclick = () => { $("ask").close(); const t = Math.max(now(), +store.get("keep") + 1); store.set("wipe", t); store.set("keep", null); command("wipe", true, t); draw(); };
+$("keep").onclick = () => { const t = Math.max(now(), +store.get("wipe") + 1); store.set("wipe", null); store.set("keep", t); command("keep", true, t); say("המחיקה בוטלה."); draw(); };
+$("forget").onclick = () => location.reload();
+
+(async () => {
+  const from = new URLSearchParams(location.hash.slice(1)).get("k"), old = store.get("key");
+  if (from && from !== old) for (const k of ["wipe", "keep", "last"]) store.set(k, null);
+  const key = from || old;
+  if (!key || !await setKey(key)) { $("pair").hidden = false; return; }
+  store.set("key", key);
+  if (!from) history.replaceState(null, "", "#k=" + key);  // so a home-screen icon keeps the connection
+  try { last = JSON.parse(store.get("last")); } catch {}
+  $("app").hidden = false;
+  for (const u of BROKERS) links.push(new Mqtt(u));
+  draw();
+  setInterval(() => { draw(); }, 1000);
+  setInterval(tryBeep, 5000);
+  setInterval(() => { for (const l of links) if (l.up) l.send(new Uint8Array([0xC0, 0])); }, 30000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) for (const l of links) if (l.ws.readyState > 1) l.open(); });
+})();
+addEventListener("hashchange", () => location.reload());
+</script>
+</body>
+</html>
