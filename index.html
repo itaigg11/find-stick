@@ -90,6 +90,7 @@ dialog div{display:flex;flex-direction:column;gap:12px;margin-top:16px}
 
 <script>
 "use strict";
+const MAILBOX = "https://ntfy.sh/";
 const BROKERS = ["wss://broker.emqx.io:8084/mqtt", "wss://broker.hivemq.com:8884/mqtt"];
 const $ = id => document.getElementById(id), enc = new TextEncoder(), dec = new TextDecoder();
 const now = () => Math.floor(Date.now() / 1000);
@@ -166,6 +167,10 @@ async function got(link, topic, data) {
     if (last && m.t < last.t) return;
     last = m;
     store.set("last", JSON.stringify(m));
+    if (pending && m.ack !== pending.id && m.t > pending.t) {
+      if (m.off) missed = m.t;          // it looked and went off without the request
+      else if (Date.now() - sentAt > 1000) sendBeep();  // it is awake right now: do not wait for the next round
+    }
     if (pending && m.man && pending.t <= m.man && m.ack !== pending.id) { setPending(null); say("הסטיק הודלק ביד, והבקשה בוטלה."); }
     if (pending && m.ack === pending.id) {
       setPending(null);
@@ -201,11 +206,24 @@ function done() {
 }
 
 // ---- screen
-let ringing = 0;
+let ringing = 0, missed = 0, sentAt = 0, mailTry = 0;
 const setPending = p => {
   if (pending) for (const l of links) l.publish(base + "b", new Uint8Array(0), true);  // take the waiting request back
   pending = p; store.set("beep", p && JSON.stringify(p));
 };
+// The second way: a mailbox that keeps the newest message for 12 hours.
+let mails = Promise.resolve();
+const mail = c => mails = mails.then(() => post(c)).catch(() => {});  // one after the other, so a cancel is never overtaken
+async function post(c) {
+  if (c === "beep" && !pending) return;
+  const p = { c, t: c === "beep" ? pending.t : now(), n: c === "beep" ? pending.id : "x" };
+  const d = await seal(p, base + "b");
+  const text = btoa(String.fromCharCode(...d)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  try {
+    const r = await fetch(MAILBOX + "s3" + base.slice(-33, -1), { method: "POST", body: text });
+    if (r.ok && c === "beep" && pending && pending.id === p.n) { pending.mailed = now(); store.set("beep", JSON.stringify(pending)); }
+  } catch {}
+}
 const clock = t => new Date(t * 1000).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
 const canWake = () => !!last && !!last.off && !!last.next;  // off, but it looks for a request by itself
 const sealBeep = () => seal({ c: "beep", t: pending.t, n: pending.id }, base + "b");
@@ -220,7 +238,7 @@ function ago(t) {
 }
 function draw() {
   if (wiped) return;
-  if (pending) say(!links.some(l => l.up) ? "אין אינטרנט בטלפון. הבקשה תישלח כשיחזור." : reachable() ? "שולח לסטיק..." : (canWake() && last.next + 60 > now() ? "הצפצוף מחכה לסטיק, בערך עד " + clock(last.next) + "." : "הצפצוף מחכה עד שהסטיק יתחבר.") + " אפשר לסגור את הדף.");
+  if (pending) say(!links.some(l => l.up) ? "אין אינטרנט בטלפון. הבקשה תישלח כשיחזור." : reachable() ? "שולח לסטיק..." : (missed ? "הסטיק התעורר ב-" + clock(missed) + " אבל לא קיבל את הבקשה. " : "") + (canWake() && last.next + 60 > now() ? "הצפצוף מחכה לסטיק, בערך עד " + clock(last.next) + "." : "הצפצוף מחכה עד שהסטיק יתחבר.") + " אפשר לסגור את הדף.");
   const asleep = !!last && last.off, on = reachable(), up = links.some(l => l.up), rang = Date.now() < ringing;
   $("state").className = "state " + (on ? "on" : up ? "off" : "");
   $("title").textContent = on ? "הסטיק מחובר" : up ? asleep ? "הסטיק כבוי" : "הסטיק לא מחובר לרשת" : "מתחבר...";
@@ -239,14 +257,17 @@ function draw() {
 }
 async function sendBeep() {
   if (!pending) return;
+  sentAt = Date.now();
+  if (!(now() - pending.mailed < 21600) && !(Date.now() - mailTry < 20000)) { mailTry = Date.now(); mail("beep"); }
+  if (!pending) return;
   const data = await sealBeep();
   if (pending) for (const l of links) l.publish(base + "b", data, true);  // waits on the server, whatever happens to this phone
 }
 $("beep").onclick = () => {
   if (Date.now() < ringing) { ringing = 0; command("stop", false); say(""); }
-  else if (pending) { setPending(null); say(""); }
+  else if (pending) { setPending(null); mail("cancel"); say(""); }
   else if (last && last.off && !last.next) say("הסטיק כובה מהתפריט, ולכן הוא לא יכול לצפצף.");
-  else { setPending({ id: [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, "0")).join(""), t: now() }); sendBeep(); }
+  else { missed = 0; mailTry = 0; setPending({ id: [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, "0")).join(""), t: now() }); sendBeep(); }
   draw();
 };
 $("stolen").onclick = () => $("ask").showModal();
