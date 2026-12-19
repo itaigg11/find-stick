@@ -142,7 +142,7 @@ class Mqtt {
       let len = 0, i = 1, b;
       do { if (i >= this.buf.length) return; b = this.buf[i]; len |= (b & 127) << 7 * (i - 1); i++; } while (b & 128 && i < 5);
       if (this.buf.length < i + len) return;
-      const type = this.buf[0] >> 4, qos = this.buf[0] >> 1 & 3, body = this.buf.slice(i, i + len);
+      const old = !!(this.buf[0] & 1), type = this.buf[0] >> 4, qos = this.buf[0] >> 1 & 3, body = this.buf.slice(i, i + len);
       this.buf = this.buf.slice(i + len);
       if (type === 2 && body[1] === 0) {
         this.up = true; this.wait = 1000;
@@ -150,7 +150,7 @@ class Mqtt {
         onUp(this);
       } else if (type === 3) {
         const n = body[0] << 8 | body[1];
-        got(this, dec.decode(body.slice(2, 2 + n)), body.slice(2 + n + (qos ? 2 : 0)));
+        got(this, dec.decode(body.slice(2, 2 + n)), body.slice(2 + n + (qos ? 2 : 0)), old);
       }
     }
   }
@@ -158,7 +158,7 @@ class Mqtt {
   publish(topic, data, retain) { if (this.up) this.send(packet(0x30 | (retain ? 1 : 0), cat(str(topic), data))); }
 }
 
-async function got(link, topic, data) {
+async function got(link, topic, data, old) {
   const m = data.length ? await unseal(data, topic) : null;
   if (m === null) return;
   if (topic === base + "o") link.online = m === 1;
@@ -174,10 +174,12 @@ async function got(link, topic, data) {
     if (pending && m.man && pending.t <= m.man && m.ack !== pending.id) { setPending(null); say("הסטיק הודלק ביד, והבקשה בוטלה."); }
     if (pending && m.ack === pending.id) {
       setPending(null);
-      const left = m.at + 20 - now();
+      // A message that has just been sent counts from now, whatever the two clocks say.
+      const left = old ? m.at + 20 - now() : 20 - Math.max(0, m.t - m.at);
       if (left > 0) { ringing = Date.now() + Math.min(left, 20) * 1000; say("הוא מצפצף עכשיו, 20 שניות. כל כפתור עליו עוצר."); }
       else say("הוא צפצף ב-" + clock(m.at) + ". אפשר לצפצף שוב.");
-    }
+    } else if (takenBack && m.ack === takenBack && !old) stop();  // it had already begun when the request was taken back
+    if (stopping && m.ack === stopping.id) { stopping = null; takenBack = ""; say("הצפצוף נעצר."); }
   }
   draw();
 }
@@ -190,6 +192,7 @@ async function command(c, retain, t = now()) {
 async function onUp(link) {
   draw();
   // Public brokers may drop waiting messages, so an unfinished wipe is sent again on every visit.
+  if (stopping) stop();
   if (pending) sendBeep();
   const topic = base + "c", w = store.get("wipe"), k = store.get("keep");
   if (w) link.publish(topic, await seal({ c: "wipe", t: +w, n: "w" }, topic), true);
@@ -224,6 +227,17 @@ async function post(c) {
     if (r.ok && c === "beep" && pending && pending.id === p.n) { pending.mailed = now(); store.set("beep", JSON.stringify(pending)); }
   } catch {}
 }
+// Stopping is only over when the stick says so: one message can get lost on the
+// way, so it is sent again every second.
+let stopping = null, stopT = 0, takenBack = "";
+async function stop() {
+  ringing = 0;
+  if (!stopping) stopping = { id: [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, "0")).join(""), since: Date.now() };
+  const topic = base + "c";
+  stopT = Math.max(now(), stopT + 1);  // the stick ignores a time it has already seen
+  const data = await seal({ c: "stop", t: stopT, n: stopping.id }, topic);
+  if (stopping) for (const l of links) l.publish(topic, data, false);
+}
 const clock = t => new Date(t * 1000).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
 const canWake = () => !!last && !!last.off && !!last.next;  // off, but it looks for a request by itself
 const sealBeep = () => seal({ c: "beep", t: pending.t, n: pending.id }, base + "b");
@@ -238,6 +252,8 @@ function ago(t) {
 }
 function draw() {
   if (wiped) return;
+  if (stopping && Date.now() - stopping.since > 21000) { stopping = null; say(""); }  // the beeping has ended by itself
+  if (stopping) say(links.some(l => l.up) ? "עוצר את הצפצוף..." : "החיבור נותק לרגע. עוצר ברגע שיחזור...");
   if (pending) say(!links.some(l => l.up) ? "אין אינטרנט בטלפון. הבקשה תישלח כשיחזור." : reachable() ? "שולח לסטיק..." : (missed ? "הסטיק התעורר ב-" + clock(missed) + " אבל לא קיבל את הבקשה. " : "") + (canWake() && last.next + 60 > now() ? "הצפצוף מחכה לסטיק, בערך עד " + clock(last.next) + "." : "הצפצוף מחכה עד שהסטיק יתחבר.") + " אפשר לסגור את הדף.");
   const asleep = !!last && last.off, on = reachable(), up = links.some(l => l.up), rang = Date.now() < ringing;
   $("state").className = "state " + (on ? "on" : up ? "off" : "");
@@ -249,8 +265,8 @@ function draw() {
     $("bat").textContent = last.b < 0 ? "לא ידוע" : last.b + "%" + (last.ch ? ", בטעינה" : "");
     $("seen").textContent = ago(last.t);
   }
-  $("beep").textContent = rang || pending ? "עצור" : "צפצף";
-  $("beep").className = rang || pending ? "busy" : "";
+  $("beep").textContent = stopping ? "עוצר..." : rang || pending ? "עצור" : "צפצף";
+  $("beep").className = rang || pending || stopping ? "busy" : "";
   $("beep").setAttribute("aria-pressed", !!(rang || pending));
   const w = !!store.get("wipe");
   $("waiting").hidden = !w; $("stolen").hidden = w;
@@ -264,10 +280,17 @@ async function sendBeep() {
   if (pending) for (const l of links) l.publish(base + "b", data, true);  // waits on the server, whatever happens to this phone
 }
 $("beep").onclick = () => {
-  if (Date.now() < ringing) { ringing = 0; command("stop", false); say(""); }
-  else if (pending) { setPending(null); mail("cancel"); say(""); }
+  if (stopping) stop();
+  else if (Date.now() < ringing) { say(""); stop(); }
+  else if (pending) {
+    // It may have begun a moment ago without this page knowing yet.
+    const live = reachable();
+    takenBack = pending.id;
+    setPending(null); mail("cancel"); say("");
+    if (live) stop();
+  }
   else if (last && last.off && !last.next) say("הסטיק כובה מהתפריט, ולכן הוא לא יכול לצפצף.");
-  else { missed = 0; mailTry = 0; setPending({ id: [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, "0")).join(""), t: now() }); sendBeep(); }
+  else { missed = 0; mailTry = 0; takenBack = ""; setPending({ id: [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, "0")).join(""), t: now() }); sendBeep(); }
   draw();
 };
 $("stolen").onclick = () => $("ask").showModal();
@@ -289,6 +312,7 @@ $("forget").onclick = () => location.reload();
   for (const u of BROKERS) links.push(new Mqtt(u));
   draw();
   setInterval(() => { draw(); }, 1000);
+  setInterval(() => { if (stopping) stop(); }, 1000);
   setInterval(() => { if (pending) sendBeep(); }, 10000);  // again, in case one was lost; it sounds once
   setInterval(() => { for (const l of links) if (l.up) l.send(new Uint8Array([0xC0, 0])); }, 30000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) for (const l of links) if (l.ws.readyState > 1) l.open(); });
